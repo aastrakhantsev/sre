@@ -1,0 +1,3 @@
+NAME                   READY   STATUS    RESTARTS   AGE   IP           NODE                NOMINATED NODE   READINESS GATES
+web-5b4447b7f9-52bzl   1/1     Running   0          48s   10.244.0.5   hw2-control-plane   <none>           <none>
+web-5b4447b7f9-r9z7v   1/1     Running   0          48s   10.244.0.6   hw2-control-plane   <none>           <none>

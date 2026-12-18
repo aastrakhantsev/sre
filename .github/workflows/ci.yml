@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run unit tests
+        run: |
+          cd hw2/app
+          python -m unittest test_app -v
+
+  build:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Build container image
+        run: docker build --tag web:${{ github.sha }} --build-arg VERSION=v1 hw2/app
+
+  container-smoke:
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Build container image
+        run: docker build --tag web:${{ github.sha }} --build-arg VERSION=v1 hw2/app
+
+      - name: Start application container
+        run: |
+          docker run --detach --rm --name web \
+            --publish 8080:8080 --publish 8081:8081 \
+            --env VERSION=${{ github.sha }} \
+            web:${{ github.sha }}
+
+      - name: Wait for readiness
+        run: |
+          for attempt in $(seq 1 20); do
+            if curl --fail --silent http://localhost:8080/ready >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+
+      - name: Check runtime feature flag switch
+        run: |
+          # по умолчанию флаг выключен — старый текст
+          curl --fail --silent http://localhost:8080/message | grep -F 'hello, old world!'
+
+          # включаем — ответ меняется на новый, без перезапуска
+          curl --fail --silent "http://localhost:8081/admin/feature?enabled=true" | grep -F 'new_greeting=True'
+          curl --fail --silent http://localhost:8080/message | grep -F 'hello, new world!'
+
+          # выключаем — возвращается старое поведение
+          curl --fail --silent "http://localhost:8081/admin/feature?enabled=false" | grep -F 'new_greeting=False'
+          curl --fail --silent http://localhost:8080/message | grep -F 'hello, old world!'
+
+          # некорректный ввод — 400
+          code=$(curl --silent --output /dev/null --write-out "%{http_code}" "http://localhost:8081/admin/feature?enabled=maybe")
+          [ "$code" = "400" ]
+
+      - name: Stop application container
+        if: always()
+        run: docker stop web || true
