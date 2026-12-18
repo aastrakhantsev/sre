@@ -1,0 +1,18 @@
+=== Версии инструментов ===
+Docker: Docker version 28.3.0, build 38b7060
+colima: colima version v0.10.3
+kind: kind v0.27.0 go1.23.6 darwin/arm64
+kubectl: Client Version: v1.38.0
+ОС: 27.2.1 (arm64)
+
+=== Юнит-тесты (локально) ===
+test_disable_restores_old (test_app.FlagTest.test_disable_restores_old) ... ok
+test_enable_switches_response (test_app.FlagTest.test_enable_switches_response) ... ok
+test_initial_off (test_app.FlagTest.test_initial_off) ... ok
+test_invalid_input (test_app.FlagTest.test_invalid_input) ... ok
+test_status_endpoint (test_app.FlagTest.test_status_endpoint) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 1.054s
+
+OK

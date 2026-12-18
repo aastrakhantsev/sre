@@ -1,0 +1,30 @@
+=== Демонстрация runtime feature flag ===
+-- Под ID до переключений --
+NAME                   READY   STATUS    RESTARTS   AGE   IP           NODE                NOMINATED NODE   READINESS GATES
+web-5b4447b7f9-52bzl   1/1     Running   0          48s   10.244.0.5   hw2-control-plane   <none>           <none>
+web-5b4447b7f9-r9z7v   1/1     Running   0          48s   10.244.0.6   hw2-control-plane   <none>           <none>
+
+-- Включение флага (в обоих подах) --
+pod/web-5b4447b7f9-52bzl: new_greeting=True
+pod/web-5b4447b7f9-r9z7v: new_greeting=True
+
+-- /message через Service после включения (x3) --
+  hello, new world!
+  hello, new world!
+  hello, new world!
+
+-- Выключение флага (в обоих подах) --
+pod/web-5b4447b7f9-52bzl: new_greeting=False
+pod/web-5b4447b7f9-r9z7v: new_greeting=False
+
+-- /message через Service после выключения (x3) --
+  hello, old world!
+  hello, old world!
+  hello, old world!
+
+-- Под ID после переключений --
+NAME                   READY   STATUS    RESTARTS   AGE   IP           NODE                NOMINATED NODE   READINESS GATES
+web-5b4447b7f9-52bzl   1/1     Running   0          50s   10.244.0.5   hw2-control-plane   <none>           <none>
+web-5b4447b7f9-r9z7v   1/1     Running   0          50s   10.244.0.6   hw2-control-plane   <none>           <none>
+
+Pod ID и restarts не изменились -> перезапуска не было
