@@ -1,0 +1,9 @@
+NAME                   READY   STATUS              RESTARTS   AGE
+web-6c8565c747-82tvf   0/1     ContainerCreating   0          0s
+web-6c8565c747-shfnw   1/1     Terminating         0          50s
+web-6c8565c747-vj4xm   1/1     Running             0          50s
+web-6c8565c747-shfnw   0/1     Completed           0          50s
+web-6c8565c747-shfnw   0/1     Completed           0          51s
+web-6c8565c747-shfnw   0/1     Completed           0          51s
+web-6c8565c747-82tvf   0/1     Running             0          1s
+web-6c8565c747-82tvf   1/1     Running             0          4s

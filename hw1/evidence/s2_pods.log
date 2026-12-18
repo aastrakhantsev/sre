@@ -1,0 +1,4 @@
+NAME                   READY   STATUS    RESTARTS   AGE
+web-6c8565c747-82tvf   1/1     Running   0          3m4s
+web-6c8565c747-vj4xm   1/1     Running   0          3m54s
+web-6c8565c747-82tvf   0/1     Running   0          3m4s
