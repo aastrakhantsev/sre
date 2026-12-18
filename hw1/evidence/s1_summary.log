@@ -1,0 +1,9 @@
+=== Сценарий 1: итог ===
+total=     755 ok=754 errors=1 5xx=0
+--- versions ---
+ 754 version=v1
+--- pods ---
+ 247 pod=web-6c8565c747-82tvf
+  71 pod=web-6c8565c747-shfnw
+ 436 pod=web-6c8565c747-vj4xm
+

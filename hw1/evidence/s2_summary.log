@@ -1,0 +1,8 @@
+=== Сценарий 2: итог ===
+total=    2222 ok=2222 errors=0 5xx=0
+--- versions ---
+2222 version=v1
+--- pods ---
+ 617 pod=web-6c8565c747-82tvf
+1605 pod=web-6c8565c747-vj4xm
+
