@@ -1,0 +1,95 @@
+# Каналы стенда: webhook alertreceiver (stdout -> Vector -> VictoriaLogs)
+# и Mailpit (UI: http://localhost:8025).
+
+global:
+  resolve_timeout: 5m
+  smtp_smarthost: "mailpit:1025"
+  smtp_from: "alertmanager@sre-lab"
+  smtp_require_tls: false
+
+templates:
+  - "/etc/alertmanager/template.tmpl"
+
+route:
+  group_by: ["alertname", "service"]
+  group_wait: 10s
+  group_interval: 30s
+  repeat_interval: 2m
+  receiver: "all-notifications"
+  routes:
+    # Heartbeat конвейера алертинга: не засоряем почту, но видим, что он жив.
+    - matchers: ['alertname="Watchdog"']
+      receiver: "watchdog"
+      group_wait: 0s
+      group_interval: 1m
+      repeat_interval: 1m
+
+    # Два уровня реакции на checkout:
+    #   critical → oncall (page): технический сбой оплаты, нет покупок.
+    #   warning  → ticket: массовые card_declined (бизнес-отказ) и прочее.
+    # Группировка по alertname + service: алерт по одному сервису и одному
+    # типу уходит одним уведомлением, не заливая канал дублями.
+    - matchers: ['severity="critical"']
+      receiver: "oncall-webhook"
+      group_by: ["alertname", "service"]
+      group_wait: 0s
+      group_interval: 30s
+      repeat_interval: 2m
+
+    - matchers: ['severity="warning"']
+      receiver: "ticket-webhook"
+      group_by: ["alertname", "service"]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+
+receivers:
+  - name: "all-notifications"
+    webhook_configs:
+      - url: "http://alertreceiver:9119/alert"
+        send_resolved: true
+    email_configs:
+      - to: "sre-team@example.com"
+        send_resolved: true
+        headers:
+          Subject: '{{ template "email.default.subject" . }}'
+        html: '{{ template "email.default.html" . }}'
+
+  - name: "watchdog"
+    webhook_configs:
+      - url: "http://alertreceiver:9119/alert"
+        send_resolved: false
+
+  # page-канал: critical (технический сбой оплаты / нет покупок).
+  - name: "oncall-webhook"
+    webhook_configs:
+      - url: "http://alertreceiver:9119/alert"
+        send_resolved: true
+
+  # низкоприоритетный канал: warning (всплеск card_declined и т.п.).
+  - name: "ticket-webhook"
+    webhook_configs:
+      - url: "http://alertreceiver:9119/alert"
+        send_resolved: true
+
+inhibit_rules:
+  # 1. Если цель не скрейпится, остальные алерты этого сервиса бессмысленны
+  #    (метрик нет или они устарели): остаётся один корневой TargetDown.
+  - source_matchers: ['alertname="TargetDown"']
+    target_matchers: ['alertname!="TargetDown"']
+    equal: ["service"]
+
+  # 2. Причина прячет следствие: упала зависимость (recommendations/payment) —
+  #    не показываем «circuit breaker / ретраи / bulkhead» для неё.
+  #    Связь по метке dependency (у TargetDown она равна job).
+  - source_matchers: ['alertname="TargetDown"']
+    target_matchers: ['alertname=~"CircuitBreakerOpen|RetriesExhausted|ManyBulkheadRejections"']
+    equal: ["dependency"]
+
+  # 3. Если уже горит ТЕХНИЧЕСКИЙ сбой оплаты (critical page) — гасим менее
+  #    срочный бизнес-алерт card_declined, чтобы не спамить в один канал.
+  #    card_declined — штатный ответ банка (HTTP 200, breaker не открывается),
+  #    и при разом заваленном payment он не несёт отдельной информации.
+  - source_matchers: ['alertname="CheckoutPaymentsFailing"']
+    target_matchers: ['alertname="CheckoutManyCardDeclines"']
+    equal: ["service"]

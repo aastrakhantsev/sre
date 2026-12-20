@@ -1,0 +1,259 @@
+# Конфиг алертов для vmalert.
+#
+# vmalert периодически выполняет эти PromQL-выражения против VictoriaMetrics
+# (--datasource.url) и, если выражение вернуло непустой результат дольше
+# `for`, переводит алерт в состояние firing и отправляет уведомление в
+# Alertmanager (--notifier.url).
+#
+# Примеры намеренно охватывают разные уровни SRE-наблюдаемости:
+#   - RED (доступность целей, частота ошибок, задержка p95);
+#   - паттерны отказоустойчивости (circuit breaker, retry, bulkhead);
+#   - бизнес-метрики стенда (склад, пользователи, отзывы).
+
+
+groups:
+  # ── Симптомы: задержка (Duration из RED), p95 ────────────────────────
+  - name: red-duration
+    rules:
+      - alert: HighLatencyBackend
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(backend_http_request_duration_seconds_bucket[30s]))
+          ) > 1
+        for: 1m
+        labels:
+          severity: warning
+          service: backend
+        annotations:
+          title: "Backend: p95 задержки > 1 c"
+          description: "p95 backend = {{ $value | humanizeDuration }}. Проверьте БД и зависимости (recommendations, payment)."
+          runbook_url: "https://sre-lab.example/runbooks/HighLatency"
+
+      - alert: HighLatencyPayment
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(payment_http_request_duration_seconds_bucket[30s]))
+          ) > 1
+        for: 1m
+        labels:
+          severity: warning
+          service: payment
+        annotations:
+          title: "Payment: p95 задержки > 1 c"
+          description: "p95 payment = {{ $value | humanizeDuration }}. Оплата тормозит — растёт риск брошенных корзин."
+          runbook_url: "https://sre-lab.example/runbooks/HighLatency"
+
+      - alert: HighLatencyRecommendations
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(recommendations_http_request_duration_seconds_bucket[30s]))
+          ) > 1
+        for: 1m
+        labels:
+          severity: warning
+          service: recommendations
+        annotations:
+          title: "Recommendations: p95 задержки > 1 c"
+          description: "p95 recommendations = {{ $value | humanizeDuration }}. Похоже на перегрузку или деградацию зависимости."
+          runbook_url: "https://sre-lab.example/runbooks/HighLatency"
+
+  # ── Доступность целей скрейпа ────────────────────────────────────────
+  - name: availability
+    rules:
+      - alert: TargetDown
+        expr: up == 0
+        for: 5s
+        labels:
+          severity: '{{ if or (eq $labels.job "backend") (eq $labels.job "payment") }}critical{{ else }}warning{{ end }}'
+          service: "{{ $labels.job }}"
+          dependency: "{{ $labels.job }}"
+        annotations:
+          title: "{{ $labels.job }} недоступен"
+          description: "VictoriaMetrics не может скрейпить {{ $labels.instance }} (job={{ $labels.job }}). Важность зависит от роли сервиса: backend и payment критичны, остальные терпят до рабочего времени."
+          runbook_url: "https://sre-lab.example/runbooks/TargetDown"
+
+  # ── Паттерны отказоустойчивости: ПРИЧИНЫ, не симптомы ────────────────
+  # Нужны для диагностики; пользователя может не затрагивать вовсе,
+  # поэтому максимум warning. Если пользователь страдает — сработает SLO-алерт.
+  - name: resilience
+    rules:
+      - alert: CircuitBreakerOpen
+        expr: backend_payment_circuit_breaker_state == 2
+        for: 5s
+        labels:
+          severity: warning
+          service: backend
+          dependency: payment
+        annotations:
+          title: "Circuit breaker разомкнут"
+          description: "Backend перестал ходить в зависимость (state=2, open; breaker есть и у recommendations, и у payment). Если включён режим деградации — пользователь этого не заметит; иначе — заметит (смотрите SLO-алерты)."
+          runbook_url: "https://sre-lab.example/runbooks/CircuitBreakerOpen"
+
+      - alert: RetriesExhausted
+        expr: increase(backend_resilience_retry_exhausted_total[1m]) > 5
+        for: 5s
+        labels:
+          severity: warning
+          service: backend
+        annotations:
+          title: "Исчерпаны ретраи к {{ $labels.dependency }}"
+          description: "За минуту ретраи к {{ $labels.dependency }} исчерпаны {{ $value }} раз(а)."
+          runbook_url: "https://sre-lab.example/runbooks/RetriesExhausted"
+
+      - alert: ManyBulkheadRejections
+        expr: increase(backend_resilience_bulkhead_rejections_total[1m]) > 20
+        for: 5s
+        labels:
+          severity: warning
+          service: backend
+        annotations:
+          title: "Bulkhead отклоняет запросы к {{ $labels.dependency }}"
+          description: "За минуту отклонено {{ $value }} запросов к {{ $labels.dependency }}: пул ресурсов исчерпан."
+          runbook_url: "https://sre-lab.example/runbooks/Bulkhead"
+
+      # Лимитер, который работает как задумано, — не авария. Только информируем.
+      - alert: RecommendationsRateLimited
+        expr: |
+          increase(recommendations_rate_limit_rejections_total[1m]) > 0
+            and on() recommendations_rate_limit_requests_per_second > 0
+        for: 5s
+        labels:
+          severity: info
+          service: recommendations
+        annotations:
+          title: "Recommendations: сработал rate limiter"
+          description: "За минуту лимитер отклонил {{ $value }} запросов. 429 — не 5xx, в SLO не входит."
+
+  # ── Бизнес-метрики: info, адресат — владелец продукта ────────────────
+  - name: business
+    rules:
+      - alert: LowStockProducts
+        expr: backend_low_stock_products > 0
+        for: 10s
+        labels:
+          severity: info
+          service: backend
+        annotations:
+          title: "Есть товары с нулевым остатком"
+          description: "Товаров без остатка: {{ $value }}. Нужен restock через админ-панель."
+
+      - alert: HighOutOfStockRate
+        expr: increase(backend_out_of_stock_events_total[2m]) > 3
+        for: 10s
+        labels:
+          severity: info
+          service: backend
+        annotations:
+          title: "Товары быстро заканчиваются"
+          description: "За 2 минуты {{ $value }} товаров перешли в «нет в наличии»."
+
+      # доля за окно + минимальный объём, чтобы 1 отзыв из 1 не давал ложный алерт.
+      - alert: TooManyValidationRejectedReviews
+        expr: |
+          increase(backend_reviews_rejected_total[5m])
+            / clamp_min(increase(backend_reviews_posted_total[5m]), 1) > 0.5
+            and increase(backend_reviews_rejected_total[5m]) > 5
+        for: 30s
+        labels:
+          severity: warning
+          service: backend
+        annotations:
+          title: "Много отзывов отклоняется валидацией"
+          description: "За 5 минут отклонено {{ $value | humanizePercentage }} отзывов (к опубликованным). Вероятно, сломан фронтенд или правила валидации."
+
+  # ── Checkout: оплата заказа. Бизнес-метрика backend_checkout_orders_total
+  # с label result — именно она несёт причину исхода оплаты, чтобы алерты
+  # различали технический сбой и бизнес-отказ карты. ────────────────────
+  - name: checkout
+    rules:
+      # Правило 1. Технический сбой оплаты (critical, page).
+      # Симптом: растёт ДОЛЯ технических сбоев среди всех попыток checkout.
+      # Тех-причины: issuer_timeout/issuer_unavailable/db_unavailable/
+      # payment_service_unavailable. clamp_min(…, 0) в знаменателе не даёт
+      # деления на ноль при нулевом трафике (тогда алерт не сработает,
+      # т.к. числитель тоже 0). card_declined сюда физически не попадает —
+      # у него свой label result.
+      - alert: CheckoutPaymentsFailing
+        expr: |
+          increase(backend_checkout_orders_total{result=~"issuer_timeout|issuer_unavailable|db_unavailable|payment_service_unavailable"}[2m])
+            / clamp_min(increase(backend_checkout_orders_total[2m]), 1) > 0.3
+        for: 1m
+        labels:
+          severity: critical
+          service: backend
+        annotations:
+          title: "Платежи падают технически (доля > 30%)"
+          description: "За 2 минуты доля технических сбоев оплаты {{ $value | humanizePercentage }}. Возможные причины: issuer_timeout/issuer_unavailable/db_unavailable. Смотрите трейс checkout.process → payment.request и лог 'checkout failed: payment service degraded' по trace_id."
+          runbook_url: "https://sre-lab.example/runbooks/CheckoutPaymentsFailing"
+
+      # Action item после инцидента db_unavailable (hw4): дежурный получал общий
+      # CheckoutPaymentsFailing, но root cause (БД payment) не был виден сразу.
+      # Отдельный алерт на db_unavailable сокращает время диагностики: по page
+      # сразу понятно, что упала БД payment (payments.persist), а не банк/карта.
+      # for=0s: db_unavailable — уже конкретная причина, ждать нечего.
+      - alert: CheckoutDBUnavailable
+        expr: |
+          increase(backend_checkout_orders_total{result="db_unavailable"}[2m]) > 0
+        for: 0s
+        labels:
+          severity: critical
+          service: backend
+          dependency: payment
+        annotations:
+          title: "БД payment недоступна (db_unavailable)"
+          description: "За 2 минуты оплата падала из-за db_unavailable {{ $value }} раз. Проблема в БД payment: смотрите трейс checkout.process → payment.request → payments.persist и лог 'checkout failed: payment service degraded' по trace_id. Банк и карта ни при чём."
+          runbook_url: "https://sre-lab.example/runbooks/CheckoutDBUnavailable"
+
+      # Правило 2. Две минуты подряд ни одной покупки, но попытки есть
+      # (critical, page). Ключ дизайна: алерт горит ТОЛЬКО когда за окно
+      # были попытки checkout (increase(всех) > 0), но paid нет. Это
+      # отличает «никто не покупает, потому что никого нет» от
+      # «заказывают, а покупки не проходят». for=0s: симптом для покупателя
+      # критичен и ложные срабатывания маловероятны (нужны одновременно
+      # ноль paid и ненулевые попытки — это уже не тишина).
+      - alert: CheckoutZeroPurchases
+        expr: |
+          sum(increase(backend_checkout_orders_total{result="paid"}[2m])) == 0
+            and sum(increase(backend_checkout_orders_total[2m])) > 0
+        for: 0s
+        labels:
+          severity: critical
+          service: backend
+        annotations:
+          title: "2 минуты без покупок при наличии попыток"
+          description: "За последние 2 минуты были попытки оформления, но ни одного paid. Оформление «застряло»: проверьте backend и payment, смотрите трейсы checkout."
+          runbook_url: "https://sre-lab.example/runbooks/CheckoutZeroPurchases"
+
+      # Правило 3. Всплеск бизнес-отказов карты (warning, ticket, НЕ page).
+      # card_declined — штатный ответ банка (HTTP 200, breaker не открывается).
+      # Единичный отказ — норма, будить дежурного не надо. Срабатываем
+      # только на устойчивый тренд «почти все карты отклоняются»: доля
+      # card_declined от всех попыток и при этом заметный объём (>=3).
+      # for больше, чем в правиле 1: ловим тренд, а не короткий всплеск.
+      - alert: CheckoutManyCardDeclines
+        expr: |
+          increase(backend_checkout_orders_total{result="card_declined"}[5m])
+            / clamp_min(increase(backend_checkout_orders_total[5m]), 1) > 0.6
+            and increase(backend_checkout_orders_total{result="card_declined"}[5m]) >= 3
+        for: 3m
+        labels:
+          severity: warning
+          service: backend
+        annotations:
+          title: "Массовые отказы карт (card_declined)"
+          description: "За 5 минут доля card_declined {{ $value | humanizePercentage }} от всех попыток. Не технический сбой (breaker не открыт, HTTP 200). Проверьте платёжный контракт / тестовый трафик, но это ticket, а не page."
+          runbook_url: "https://sre-lab.example/runbooks/CheckoutManyCardDeclines"
+
+  # ── Метамониторинг: жив ли сам конвейер алертинга ────────────────────
+  - name: meta
+    rules:
+      # Горит всегда. Если уведомления Watchdog перестали приходить —
+      # сломан vmalert, Alertmanager или канал доставки.
+      - alert: Watchdog
+        expr: vector(1)
+        labels:
+          severity: none
+          service: alerting-pipeline
+        annotations:
+          title: "Конвейер алертинга жив"
+          description: "Постоянно горящий алерт: пропажа его уведомлений означает поломку vmalert/Alertmanager."
