@@ -1,0 +1,18 @@
+=== БИЗНЕС-ОТКАЗ card_declined: firing warning (не page), breaker CLOSED ===
+-- метрика checkout --
+# HELP backend_checkout_orders_total Исходы оформления заказа (POST /api/orders) по причине оплаты.
+# TYPE backend_checkout_orders_total counter
+backend_checkout_orders_total{result="card_declined"} 183
+backend_checkout_orders_total{result="issuer_timeout"} 29
+backend_checkout_orders_total{result="out_of_stock"} 101
+backend_checkout_orders_total{result="paid"} 30
+backend_checkout_orders_total{result="payment_service_unavailable"} 224
+-- breaker (0=closed) --
+backend_payment_circuit_breaker_state 0
+-- vmalert checkout правила --
+CheckoutPaymentsFailing =inactive
+CheckoutZeroPurchases =firing
+CheckoutManyCardDeclines =firing
+-- Alertmanager (checkout) --
+CheckoutZeroPurchases active critical
+CheckoutManyCardDeclines active warning
