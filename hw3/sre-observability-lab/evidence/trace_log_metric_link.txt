@@ -1,0 +1,34 @@
+СВЯЗЬ: метрика -> лог -> трейс по одному request_id
+=====================================================
+
+request_id = hw3-trace-test-1797781964
+trace_id   = 4801cb56216078b89ba85b9a61b2ade7
+
+1. Лог (VictoriaLogs, запрос по request_id):
+   `curl 'http://localhost:9428/select/logsql/query?query=request_id:"hw3-trace-test-1797781964"'`
+   2026-12-20T15:52:44.913 INFO POST /api/orders -> 200 OK | trace_id=4801cb56216078b89ba85b9a61b2ade7
+   2026-12-20T15:52:44.846 INFO checkout succeeded | trace_id=4801cb56216078b89ba85b9a61b2ade7
+
+2. Трейс (Tempo, GET /api/traces/4801cb56216078b89ba85b9a61b2ade7):
+   checkout.process
+   ├─ orders.price_items
+   ├─ inventory.reserve
+   ├─ payment.request
+   │  └─ payment.charge
+   │     ├─ bank.authorize
+   │     └─ payments.persist
+   ├─ orders.save
+   └─ (frontend root span + gateway POST)
+
+3. Метрика: backend_checkout_orders_total (источник — тот же путь POST /api/orders):
+   backend_checkout_orders_total{result="card_declined"} 183
+   backend_checkout_orders_total{result="issuer_timeout"} 29
+   backend_checkout_orders_total{result="out_of_stock"} 101
+   backend_checkout_orders_total{result="paid"} 31
+   backend_checkout_orders_total{result="payment_service_unavailable"} 224
+
+Вывод: один запрос оформления заказа виден во всех трёх сигналах
+наблюдаемости — в метрике (прирост по result), в структурированном логе
+(checkout succeeded / failed с request_id) и в трейсе (цепочка
+checkout.process → payment.request → bank.authorize), связанных общим
+trace_id.

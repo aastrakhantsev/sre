@@ -1,0 +1,20 @@
+=== FIRING: технический сбой (issuer_timeout, fail_rate=1.0) ===
+-- метрика checkout --
+# HELP backend_checkout_orders_total Исходы оформления заказа (POST /api/orders) по причине оплаты.
+# TYPE backend_checkout_orders_total counter
+backend_checkout_orders_total{result="card_declined"} 1
+backend_checkout_orders_total{result="issuer_timeout"} 29
+backend_checkout_orders_total{result="paid"} 1
+backend_checkout_orders_total{result="payment_service_unavailable"} 215
+
+-- vmalert: состояние checkout правил --
+CheckoutPaymentsFailing =firing
+CheckoutZeroPurchases =firing
+CheckoutManyCardDeclines =inactive
+
+-- Alertmanager: активные алерты --
+CircuitBreakerOpen active warning
+CheckoutZeroPurchases active critical
+CheckoutPaymentsFailing active critical
+Watchdog active none
+CheckoutPaymentsFailing active critical

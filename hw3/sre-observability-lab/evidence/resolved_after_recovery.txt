@@ -1,0 +1,14 @@
+=== RESOLVED: после сброса chaos в 0 и нормальных покупок ===
+-- метрика checkout (paid растёт) --
+# HELP backend_checkout_orders_total Исходы оформления заказа (POST /api/orders) по причине оплаты.
+# TYPE backend_checkout_orders_total counter
+backend_checkout_orders_total{result="card_declined"} 1
+backend_checkout_orders_total{result="issuer_timeout"} 29
+backend_checkout_orders_total{result="out_of_stock"} 101
+backend_checkout_orders_total{result="paid"} 30
+backend_checkout_orders_total{result="payment_service_unavailable"} 224
+
+-- vmalert: состояние checkout правил --
+CheckoutPaymentsFailing =inactive
+CheckoutZeroPurchases =inactive
+CheckoutManyCardDeclines =inactive
